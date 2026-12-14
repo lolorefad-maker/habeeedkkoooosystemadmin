@@ -316,7 +316,16 @@ async function closeDayTx(tx: Tx, record: Record_, ctx: AppContext, actor: Actor
     if (branch.settings.day.autoCloseDay) await carryOpenSessions(tx, branch, day, asOf);
 
     const clockDay = businessDayOf(now, branch.timezone, branch.settings.day.cutoff);
-    const next = clockDay > day ? clockDay : nextDay(day);
+    let next = clockDay > day ? clockDay : nextDay(day);
+    // Never reopen a day that was already closed: its report would silently take the new day's money.
+    for (;;) {
+      const [taken] = await tx
+        .select({ status: businessDays.status })
+        .from(businessDays)
+        .where(and(eq(businessDays.branchId, branch.id), eq(businessDays.day, next)));
+      if (!taken || taken.status === 'open') break;
+      next = nextDay(next);
+    }
     // Midnight with the drawer open: close it uncounted and carry its cash into a new shift.
     const rolled = opts.auto ? await rollShiftAtDayEnd(tx, record, branch.id, next, now) : null;
 

@@ -1,4 +1,4 @@
-import { businessDayOf, businessDayRange } from '@lounge/core';
+import { DomainError, businessDayRange } from '@lounge/core';
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
@@ -74,6 +74,10 @@ async function insertManualBill(
 ) {
   const openDay = await currentDay(tx, branch, now);
   let [dayRow] = await tx.select().from(businessDays).where(and(eq(businessDays.branchId, branch.id), eq(businessDays.day, entry.day)));
+
+  // A day that has not started yet cannot take entries: creating it would leave two days open at
+  // once, and the next day-close would then close the wrong one (this broke 10 Dec 2026).
+  if (entry.day > openDay) throw new DomainError('future_day', 'Cannot add an entry to a day that has not started yet');
 
   if (!dayRow) {
     const range = businessDayRange(entry.day, branch.timezone, branch.settings.day.cutoff);
@@ -198,53 +202,6 @@ export async function addManualEntry(ctx: AppContext, actor: Actor, raw: unknown
     });
     return res;
   });
-}
-
-const DAY_11_PAPER_ENTRIES = [
-  { key: 'day11-ps1-4h20m-8350', stationName: 'جهاز 1', durationMinutes: 4 * 60 + 20, total: 8350 },
-  { key: 'day11-ps2-1h00m-1500', stationName: 'جهاز 2', durationMinutes: 1 * 60, total: 1500 },
-  { key: 'day11-ps5-1h20m-2500', stationName: 'جهاز 5', durationMinutes: 1 * 60 + 20, total: 2500 },
-  { key: 'day11-vip1-5h10m-10250', stationName: 'VIP 1', durationMinutes: 5 * 60 + 10, total: 10250 },
-] as const;
-
-/**
- * Ensures the 4 paper sessions for the 11th of the month are present in the ledger.
- */
-export async function ensureDay11PaperSessions(ctx: AppContext) {
-  const allBranches = await ctx.db.select({ id: branches.id }).from(branches);
-  const now = ctx.clock.now();
-
-  for (const b of allBranches) {
-    await ctx.db.transaction(async (tx) => {
-      const branch = await getBranch(tx, b.id);
-      const todayIso = businessDayOf(now, branch.timezone, branch.settings.day.cutoff);
-      const yearMonth = todayIso.slice(0, 7);
-      const targetDay = `${yearMonth}-11`;
-
-      const existingBills = await tx
-        .select({ breakdown: bills.breakdown, status: bills.status })
-        .from(bills)
-        .where(and(eq(bills.branchId, branch.id), eq(bills.businessDay, targetDay)));
-
-      const existingKeys = new Set(
-        existingBills
-          .map((row) => (row.breakdown as { paperSeedKey?: string } | null)?.paperSeedKey)
-          .filter((k): k is string => !!k),
-      );
-
-      for (const item of DAY_11_PAPER_ENTRIES) {
-        if (existingKeys.has(item.key)) continue;
-        await insertManualBill(tx, branch, now, null, {
-          day: targetDay,
-          stationName: item.stationName,
-          durationMinutes: item.durationMinutes,
-          total: item.total,
-          method: 'cash',
-          paperSeedKey: item.key,
-        });
-      }
-    });
-  }
 }
 
 /**

@@ -6,7 +6,8 @@ import { openDatabase } from './db';
 import { attachRealtime } from './realtime';
 import { startScheduler, tick } from './scheduler';
 import { seedIfEmpty } from './seed';
-import { ensureDay11PaperSessions, shiftLedgerDatesFromOct13 } from './services/manualEntry';
+import { fixDec2026Days } from './services/fixDec2026';
+import { shiftLedgerDatesFromOct13 } from './services/manualEntry';
 
 const config = loadConfig();
 assertSafeConfig(config);
@@ -14,8 +15,8 @@ const database = await openDatabase({ databaseUrl: config.databaseUrl, dataDir: 
 const seeded = await seedIfEmpty(database.db, { demo: config.seedDemo, owner: config.owner });
 
 const ctx: AppContext = { db: database.db, clock: systemClock, bus: new Bus(), config };
-await ensureDay11PaperSessions(ctx);
 await shiftLedgerDatesFromOct13(ctx);
+await fixDec2026Days(ctx);
 const app = await buildApp(ctx);
 const realtime = attachRealtime(app.server, ctx);
 

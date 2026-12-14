@@ -100,7 +100,11 @@ export async function currentDay(q: Q, branch: Branch, now: number): Promise<str
   const [open] = await q
     .select({ day: businessDays.day })
     .from(businessDays)
-    .where(and(eq(businessDays.branchId, branch.id), eq(businessDays.status, 'open')));
+    .where(and(eq(businessDays.branchId, branch.id), eq(businessDays.status, 'open')))
+    // Never more than one should be open; if there ever are two, always book to the earlier one
+    // (an unordered pick sent one shift's money to one day and the next shift's to another).
+    .orderBy(asc(businessDays.day))
+    .limit(1);
   if (open) return open.day;
   const day = businessDayOf(now, branch.timezone, branch.settings.day.cutoff);
   await q
